@@ -28,12 +28,12 @@ class StreakTest {
     }
 
     @Test
-    fun `daysSince counts calendar boundaries not raw 24h buckets`() {
-        // Same wall-clock moment on consecutive days = 1 day, whatever the exact hour offset.
-        val start = Instant.parse("2026-07-19T22:00:00Z")
-        val now = Instant.parse("2026-07-20T10:00:00Z")
-        val d = Streak.daysSince(start, now)
-        // Depending on the JVM timezone this can be 0 or 1 — assert the bound only.
-        assert(d in 0..1) { "expected 0 or 1 calendar days, got $d" }
+    fun `daysSince counts whole 24h periods like the home counter`() {
+        // 6 days 14 h 57 min after the start: the counter shows 6, so must milestones.
+        val start = Instant.parse("2026-11-18T18:14:00Z")
+        val now = Instant.parse("2026-11-25T09:11:00Z")
+        assertEquals(6, Streak.daysSince(start, now))
+        // Crossing midnight alone does not add a day.
+        assertEquals(0, Streak.daysSince(Instant.parse("2026-07-19T22:00:00Z"), Instant.parse("2026-07-20T10:00:00Z")))
     }
 }

@@ -20,6 +20,10 @@ interface MilestoneDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entity: MilestoneReachedEntity)
 
+    /** Inserts every row in a single transaction; rows that already exist are kept as they are. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnoringExisting(entities: List<MilestoneReachedEntity>)
+
     @Query("UPDATE milestones_reached SET seen_by_user = 1 WHERE id = :id")
     suspend fun markSeen(id: String)
 

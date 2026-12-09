@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -41,7 +42,9 @@ data class HomeUiState(
     val pledgeDone: Boolean = false,
     val motivation: Motivation? = null,
     val journalWrittenToday: Boolean = false,
-    val unseenMilestone: MilestoneReachedEntity? = null
+    val unseenMilestone: MilestoneReachedEntity? = null,
+    /** Local date the state was computed for: rolls over at midnight (reason of the day). */
+    val today: LocalDate? = null
 )
 
 class HomeViewModel(
@@ -55,23 +58,42 @@ class HomeViewModel(
 
     private val selectedIdFlow = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
+    /** Ticks every minute: drives both the date roll-over and the streak day count. */
+    private val minuteTicker = flow {
+        while (true) {
+            emit(Unit)
+            delay(DATE_CHECK_INTERVAL_MILLIS)
+        }
+    }
+
+    /** Emits the local date again after midnight, so the pledge and journal state roll over. */
+    private val todayFlow = minuteTicker.map { todayLocal() }.distinctUntilChanged()
+
+    /**
+     * Streak days of [startDate], re-emitted when a new 24 h period completes. The streak counts
+     * whole 24 h periods, so a day (and a milestone) is reached at the start time of day,
+     * not at midnight.
+     */
+    private fun streakDaysFlow(startDate: kotlinx.datetime.Instant) =
+        minuteTicker.map { Streak.daysSince(startDate) }.distinctUntilChanged()
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<HomeUiState> = combine(
         addictionRepo.observeActive(),
-        selectedIdFlow
-    ) { list, selected ->
-        list to (list.firstOrNull { it.id == selected } ?: list.firstOrNull())
-    }.flatMapLatest { (list, current) ->
+        selectedIdFlow,
+        todayFlow
+    ) { list, selected, today ->
+        Triple(list, list.firstOrNull { it.id == selected } ?: list.firstOrNull(), today)
+    }.flatMapLatest { (list, current, today) ->
         if (current == null) {
             flowOf(HomeUiState(loading = false, addictions = list))
         } else {
-            val today = todayLocal()
             combine(
                 pledgeRepo.observeFor(current.id, today),
                 journalRepo.observeByDate(today),
-                milestoneDao.observeFor(current.id)
-            ) { pledge, journalToday, milestones ->
-                val days = Streak.daysSince(current.startDate)
+                milestoneDao.observeFor(current.id),
+                streakDaysFlow(current.startDate)
+            ) { pledge, journalToday, milestones, days ->
                 HomeUiState(
                     loading = false,
                     addictions = list,
@@ -82,7 +104,8 @@ class HomeViewModel(
                     pledgeDone = pledge != null,
                     motivation = motivationsRepo.ofDay(),
                     journalWrittenToday = journalToday != null,
-                    unseenMilestone = milestones.firstOrNull { !it.seenByUser }
+                    unseenMilestone = milestones.firstOrNull { !it.seenByUser },
+                    today = today
                 )
             }
         }
@@ -93,19 +116,26 @@ class HomeViewModel(
     )
 
     init {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         // Milestone auto-insertion runs in its OWN pipeline, driven by (addiction.id,
         // addiction.startDate). Mixing this write into the combine above caused a race:
         // when reportRelapse fired, `observeFor(milestones)` could emit an empty list
         // *before* `observeActive` emitted the new startDate — resulting in
         // `days = 40, milestones = []` → re-inserting all past milestones as unseen.
         viewModelScope.launch {
-            addictionRepo.observeActive()
+            val currentAddiction = addictionRepo.observeActive()
                 .map { list -> list.firstOrNull { it.id == selectedIdFlow.value } ?: list.firstOrNull() }
                 .distinctUntilChanged { a, b -> a?.id == b?.id && a?.startDate == b?.startDate }
-                .collect { current ->
-                    if (current != null) {
-                        val days = Streak.daysSince(current.startDate)
-                        if (days > 0) checkAndInsertMilestones(current.id, days)
+            // Also re-checked each time a new streak day completes, so a milestone reached
+            // while the app stays open shows up without a restart.
+            currentAddiction
+                .flatMapLatest { current ->
+                    if (current == null) flowOf(null)
+                    else streakDaysFlow(current.startDate).map { days -> current.id to days }
+                }
+                .collect { reached ->
+                    if (reached != null && reached.second > 0) {
+                        checkAndInsertMilestones(reached.first, reached.second)
                     }
                 }
         }
@@ -187,20 +217,25 @@ class HomeViewModel(
 
     private fun checkAndInsertMilestones(addictionId: String, days: Int) {
         viewModelScope.launch {
-            Milestones.reached(days).forEach { milestone ->
-                milestoneDao.insert(
-                    MilestoneReachedEntity(
-                        id = "${addictionId}_${milestone.days}",
-                        addictionId = addictionId,
-                        milestoneDays = milestone.days,
-                        reachedAt = Clock.System.now(),
-                        seenByUser = false
-                    )
+            val now = Clock.System.now()
+            val reached = Milestones.reached(days).map { milestone ->
+                MilestoneReachedEntity(
+                    id = "${addictionId}_${milestone.days}",
+                    addictionId = addictionId,
+                    milestoneDays = milestone.days,
+                    reachedAt = now,
+                    seenByUser = false
                 )
             }
+            // One transaction: a half-written batch cannot leave gaps in the milestones.
+            if (reached.isNotEmpty()) milestoneDao.insertAllIgnoringExisting(reached)
         }
     }
 
     private fun todayLocal(): LocalDate =
         Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+
+    private companion object {
+        const val DATE_CHECK_INTERVAL_MILLIS = 60_000L
+    }
 }

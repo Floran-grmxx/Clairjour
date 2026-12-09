@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -231,10 +232,11 @@ fun AddictionEditScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        val formatted = remember(state.startDate) {
+                        val appLocale = LocalConfiguration.current.locales[0]
+                        val formatted = remember(state.startDate, appLocale) {
                             val javaInstant = java.time.Instant.ofEpochMilli(state.startDate.toEpochMilliseconds())
                             val date = javaInstant.atZone(ZoneId.systemDefault()).toLocalDate()
-                            date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                            date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale))
                         }
                         Text(formatted, style = MaterialTheme.typography.bodyLarge)
                     }

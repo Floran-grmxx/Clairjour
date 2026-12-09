@@ -63,8 +63,9 @@ abstract class ClairjourDatabase : RoomDatabase() {
         /**
          * Migration strategy:
          *  - v1 → v2 : real ALTER, no data loss.
-         *  - Legacy plaintext DB opened with SQLCipher key : falls back to destructive
-         *    (bad-magic on read); users must re-onboard OR restore from an encrypted backup.
+         *  - No destructive fallback: a missing migration must crash loudly in testing rather
+         *    than silently wipe the journal and streaks on a user's phone. Every future schema
+         *    bump needs its own Migration here.
          */
         fun get(context: Context): ClairjourDatabase =
             instance ?: synchronized(this) {
@@ -82,7 +83,6 @@ abstract class ClairjourDatabase : RoomDatabase() {
             )
                 .openHelperFactory(factory)
                 .addMigrations(MIGRATION_1_2)
-                .fallbackToDestructiveMigration()
                 .build()
         }
     }

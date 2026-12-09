@@ -14,7 +14,9 @@ import java.util.UUID
 
 class AddictionRepository(
     private val dao: AddictionDao,
-    private val milestoneDao: MilestoneDao? = null
+    private val milestoneDao: MilestoneDao? = null,
+    /** Runs a block inside one database transaction (Room `withTransaction` in production). */
+    private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() }
 ) {
 
     fun observeActive(): Flow<List<AddictionEntity>> = dao.observeActive()
@@ -35,29 +37,31 @@ class AddictionRepository(
     ): String {
         val id = UUID.randomUUID().toString()
         val now = Clock.System.now()
-        if (isPrimary) dao.clearPrimary()
-        dao.insert(
-            AddictionEntity(
-                id = id,
-                name = name.ifBlank { "?" },
-                type = type.name,
-                startDate = startDate,
-                costPerDay = costPerDay,
-                unitPerDay = unitPerDay,
-                unitLabel = unitLabel,
-                colorSeed = type.ordinal * 37,
-                isPrimary = isPrimary,
-                isActive = true,
-                createdAt = now,
-                personalReasons = personalReasons
+        runInTransaction {
+            if (isPrimary) dao.clearPrimary()
+            dao.insert(
+                AddictionEntity(
+                    id = id,
+                    name = name.ifBlank { "?" },
+                    type = type.name,
+                    startDate = startDate,
+                    costPerDay = costPerDay,
+                    unitPerDay = unitPerDay,
+                    unitLabel = unitLabel,
+                    colorSeed = type.ordinal * 37,
+                    isPrimary = isPrimary,
+                    isActive = true,
+                    createdAt = now,
+                    personalReasons = personalReasons
+                )
             )
-        )
-        // The user may pre-date their sobriety: no celebration cascade on the first Home render.
-        markPastMilestonesSeen(id, startDate, now)
+            // The user may pre-date their sobriety: no celebration cascade on the first Home render.
+            markPastMilestonesSeen(id, startDate, now)
+        }
         return id
     }
 
-    suspend fun update(entity: AddictionEntity) {
+    suspend fun update(entity: AddictionEntity) = runInTransaction {
         if (entity.isPrimary) dao.clearPrimary()
         dao.update(entity)
         // Moving the start date back must not celebrate milestones that are already behind.
@@ -71,20 +75,19 @@ class AddictionRepository(
     private suspend fun markPastMilestonesSeen(addictionId: String, startDate: Instant, now: Instant) {
         if (milestoneDao == null) return
         val elapsedDays = Streak.daysSince(startDate, now)
-        Milestones.reached(elapsedDays).forEach { milestone ->
-            milestoneDao.insert(
-                MilestoneReachedEntity(
-                    id = "${addictionId}_${milestone.days}",
-                    addictionId = addictionId,
-                    milestoneDays = milestone.days,
-                    reachedAt = now,
-                    seenByUser = true
-                )
+        val reached = Milestones.reached(elapsedDays).map { milestone ->
+            MilestoneReachedEntity(
+                id = "${addictionId}_${milestone.days}",
+                addictionId = addictionId,
+                milestoneDays = milestone.days,
+                reachedAt = now,
+                seenByUser = true
             )
         }
+        if (reached.isNotEmpty()) milestoneDao.insertAllIgnoringExisting(reached)
     }
 
-    suspend fun markPrimary(id: String) {
+    suspend fun markPrimary(id: String) = runInTransaction {
         dao.clearPrimary()
         dao.markPrimary(id)
     }

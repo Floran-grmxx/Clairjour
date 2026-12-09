@@ -30,8 +30,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,8 +91,23 @@ fun SettingsScreen(
     )
     val state by vm.state.collectAsState()
     val context = LocalContext.current
-    var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    // Saveable: the chosen file survives a rotation while the passphrase dialog is open.
+    var pendingExportUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var pendingImportUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+
+    // Android 13+: turning a reminder back on must ask again for the notification permission,
+    // otherwise the reminders are scheduled but never shown.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Reminders are already scheduled; the OS shows them once permission is granted. */ }
+    val requestNotificationPermissionIfNeeded = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     // File pickers — the actual encryption call happens after the passphrase dialog closes.
     val exportLauncher = rememberLauncherForActivityResult(
@@ -211,8 +231,12 @@ fun SettingsScreen(
                 checked = state.notifPledgeEnabled,
                 onCheckedChange = { enabled ->
                     vm.setPledgeEnabled(enabled)
-                    if (enabled) ReminderScheduler.schedulePledge(context, state.pledgeTime.first, state.pledgeTime.second)
-                    else ReminderScheduler.cancelPledge(context)
+                    if (enabled) {
+                        ReminderScheduler.schedulePledge(context, state.pledgeTime.first, state.pledgeTime.second)
+                        requestNotificationPermissionIfNeeded()
+                    } else {
+                        ReminderScheduler.cancelPledge(context)
+                    }
                 }
             )
             if (state.notifPledgeEnabled) {
@@ -231,8 +255,12 @@ fun SettingsScreen(
                 checked = state.notifJournalEnabled,
                 onCheckedChange = { enabled ->
                     vm.setJournalEnabled(enabled)
-                    if (enabled) ReminderScheduler.scheduleJournal(context, state.journalTime.first, state.journalTime.second)
-                    else ReminderScheduler.cancelJournal(context)
+                    if (enabled) {
+                        ReminderScheduler.scheduleJournal(context, state.journalTime.first, state.journalTime.second)
+                        requestNotificationPermissionIfNeeded()
+                    } else {
+                        ReminderScheduler.cancelJournal(context)
+                    }
                 }
             )
             if (state.notifJournalEnabled) {

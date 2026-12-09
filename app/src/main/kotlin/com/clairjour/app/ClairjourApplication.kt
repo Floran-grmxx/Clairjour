@@ -5,14 +5,19 @@ import android.app.Application
 import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.glance.appwidget.updateAll
 import com.clairjour.app.data.AppContainer
 import com.clairjour.app.data.DefaultAppContainer
 import com.clairjour.app.notifications.NotificationChannels
+import com.clairjour.app.notifications.ReminderScheduler
 import com.clairjour.app.shield.ShieldWatchdogWorker
+import com.clairjour.app.widget.CounterWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class ClairjourApplication : Application() {
@@ -29,8 +34,31 @@ class ClairjourApplication : Application() {
             NotificationChannels.register(this)
             ShieldWatchdogWorker.schedule(this)
             // Moves the shield settings to their multi-process store right away for the ":shield" process.
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            appScope.launch {
                 container.settingsRepository.shieldSettingsFlow.first()
+            }
+            // Daily reminders drift by an hour after a daylight saving change: re-align them.
+            appScope.launch {
+                try {
+                    ReminderScheduler.realignScheduled(this@ClairjourApplication, container.settingsRepository)
+                } catch (exception: Exception) {
+                    Log.w("Clairjour", "Reminder realignment failed", exception)
+                }
+            }
+            // Redraws the home screen widget as soon as the primary counter changes
+            // (app start, new addiction, edit, relapse, backup import) instead of waiting 30 minutes.
+            appScope.launch {
+                container.addictionRepository.observePrimary()
+                    .map { primary -> Triple(primary?.id, primary?.name, primary?.startDate) }
+                    .distinctUntilChanged()
+                    .collect {
+                        try {
+                            CounterWidget().updateAll(this@ClairjourApplication)
+                        } catch (exception: Exception) {
+                            Log.w("Clairjour", "Widget refresh failed", exception)
+                        }
+                    }
             }
         } catch (t: Throwable) {
             Log.e("Clairjour", "Fatal init error", t)

@@ -1,5 +1,6 @@
 package com.clairjour.app.shield
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.BroadcastReceiver
@@ -231,10 +232,14 @@ class InstagramShieldService : AccessibilityService() {
                 Log.d(TAG, "DEBUG command=$command argument=$argument succeeded=$succeeded")
             }
         }
+        // Exported so `adb shell` can reach it, but only senders holding DUMP (shell, system)
+        // are accepted: other apps cannot drive the phone through the accessibility service.
         ContextCompat.registerReceiver(
             this,
             receiver,
             IntentFilter(DEBUG_ACTION),
+            Manifest.permission.DUMP,
+            null,
             ContextCompat.RECEIVER_EXPORTED
         )
         debugRemote = receiver

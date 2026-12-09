@@ -1,6 +1,7 @@
 package com.clairjour.app.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.clairjour.app.data.backup.BackupRepository
 import com.clairjour.app.data.db.ClairjourDatabase
 import com.clairjour.app.data.db.MilestoneDao
@@ -29,7 +30,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val settingsRepository = SettingsRepository(context.applicationContext)
     override val motivationsRepository = MotivationsRepository(context.applicationContext)
-    override val addictionRepository = AddictionRepository(db.addictionDao(), db.milestoneDao())
+    override val addictionRepository = AddictionRepository(
+        db.addictionDao(),
+        db.milestoneDao(),
+        runInTransaction = { block -> db.withTransaction { block() } }
+    )
     override val journalRepository = JournalRepository(db.journalDao())
     override val pledgeRepository = PledgeRepository(db.pledgeDao())
     override val relapseRepository = RelapseRepository(

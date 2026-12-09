@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.clairjour.app.data.db.AddictionEntity
 import com.clairjour.app.data.repository.AddictionRepository
 import com.clairjour.app.domain.AddictionType
+import com.clairjour.app.domain.Formatters
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
@@ -41,8 +42,8 @@ class AddictionEditViewModel(
                         name = entity.name,
                         type = AddictionType.fromName(entity.type),
                         startDate = entity.startDate,
-                        costPerDay = entity.costPerDay?.toString() ?: "",
-                        unitPerDay = entity.unitPerDay?.toString() ?: "",
+                        costPerDay = entity.costPerDay?.let(Formatters::editableNumber) ?: "",
+                        unitPerDay = entity.unitPerDay?.let(Formatters::editableNumber) ?: "",
                         unitLabel = entity.unitLabel.orEmpty(),
                         isPrimary = entity.isPrimary,
                         personalReasons = entity.personalReasons,
@@ -97,7 +98,12 @@ class AddictionEditViewModel(
         }
     }
 
+    /** Guards against a double tap creating the addiction twice and popping two screens. */
+    private var saving = false
+
     fun save(onDone: () -> Unit) {
+        if (saving) return
+        saving = true
         val s = _state.value
         viewModelScope.launch {
             try {
@@ -128,7 +134,8 @@ class AddictionEditViewModel(
                 }
                 onDone()
             } catch (_: Exception) {
-                // save failure is silent; form remains open
+                // save failure is silent; form remains open and can be submitted again
+                saving = false
             }
         }
     }

@@ -36,9 +36,12 @@ class DatabasePassphraseProvider(context: Context) {
             return Base64.decode(encoded, Base64.NO_WRAP)
         }
         val fresh = ByteArray(SECRET_LEN).also { SecureRandom().nextBytes(it) }
-        prefs.edit()
+        // Synchronous write: if the process died before an async apply() reached the disk,
+        // the database would be encrypted with a key that no longer exists.
+        val saved = prefs.edit()
             .putString(SECRET_KEY, Base64.encodeToString(fresh, Base64.NO_WRAP))
-            .apply()
+            .commit()
+        check(saved) { "Could not persist the database passphrase" }
         return fresh
     }
 

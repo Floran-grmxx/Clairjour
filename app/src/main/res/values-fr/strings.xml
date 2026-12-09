@@ -36,6 +36,8 @@
     <string name="home_elapsed_hours_minutes">+ %1$d h %2$02d min</string>
     <string name="home_pledge_cta">S\'engager pour aujourd\'hui</string>
     <string name="home_pledge_done">Engagement pris ✓</string>
+    <string name="home_quote_format">«\u00A0%1$s\u00A0»</string>
+    <string name="home_reason_of_day">Ta raison</string>
     <string name="home_quote_of_day">Pensée du jour</string>
     <string name="home_journal_write">Écrire l\'entrée du jour</string>
     <string name="home_journal_edit">Modifier l\'entrée du jour</string>

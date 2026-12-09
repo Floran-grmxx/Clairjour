@@ -9,9 +9,13 @@ import com.clairjour.app.data.db.JournalEntryEntity
 import com.clairjour.app.data.db.MilestoneReachedEntity
 import com.clairjour.app.data.db.PledgeEntity
 import com.clairjour.app.data.db.RelapseEventEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 /**
  * Backup format:
@@ -40,10 +44,13 @@ class BackupRepository(
             milestones = db.milestoneDao().getAll().map { it.toBackup() },
             relapseEvents = db.relapseDao().getAll().map { it.toBackup() }
         )
-        val plaintext = json.encodeToString(BackupData.serializer(), data).toByteArray(Charsets.UTF_8)
-        val blob = BackupCrypto.encrypt(plaintext, passphrase)
-        contentResolver.openOutputStream(uri)?.use { it.write(blob) }
-            ?: error("Cannot open output stream for $uri")
+        // PBKDF2 + AES and file IO are slow: keep them off the main thread.
+        withContext(Dispatchers.IO) {
+            val plaintext = json.encodeToString(BackupData.serializer(), data).toByteArray(Charsets.UTF_8)
+            val blob = BackupCrypto.encrypt(plaintext, passphrase)
+            contentResolver.openOutputStream(uri)?.use { it.write(blob) }
+                ?: error("Cannot open output stream for $uri")
+        }
     }
 
     /**
@@ -57,24 +64,24 @@ class BackupRepository(
      *  - [BackupTooLargeException] if the file / row counts exceed safety caps.
      */
     suspend fun import(uri: Uri, passphrase: CharArray?) {
-        val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("Cannot open input stream for $uri")
-        if (raw.size > MAX_BACKUP_BYTES) {
-            throw BackupTooLargeException("Backup exceeds ${MAX_BACKUP_BYTES / (1024 * 1024)} MB cap")
-        }
+        // Reading, PBKDF2 + AES and JSON parsing are slow: keep them off the main thread.
+        val data = withContext(Dispatchers.IO) {
+            val raw = contentResolver.openInputStream(uri)?.use { readCapped(it, MAX_BACKUP_BYTES) }
+                ?: error("Cannot open input stream for $uri")
 
-        val jsonBytes: ByteArray = if (BackupCrypto.hasMagic(raw)) {
-            requireNotNull(passphrase) { "Passphrase required for encrypted backup" }
-            BackupCrypto.decrypt(raw, passphrase)
-        } else {
-            // Legacy plaintext JSON (pre-encryption). Kept for one-shot migration.
-            raw
-        }
+            val jsonBytes: ByteArray = if (BackupCrypto.hasMagic(raw)) {
+                requireNotNull(passphrase) { "Passphrase required for encrypted backup" }
+                BackupCrypto.decrypt(raw, passphrase)
+            } else {
+                // Legacy plaintext JSON (pre-encryption). Kept for one-shot migration.
+                raw
+            }
 
-        val data = try {
-            json.decodeFromString(BackupData.serializer(), jsonBytes.toString(Charsets.UTF_8))
-        } catch (e: Exception) {
-            throw BackupCorruptException("Invalid backup JSON", e)
+            try {
+                json.decodeFromString(BackupData.serializer(), jsonBytes.toString(Charsets.UTF_8))
+            } catch (e: Exception) {
+                throw BackupCorruptException("Invalid backup JSON", e)
+            }
         }
 
         if (data.version > CURRENT_BACKUP_VERSION) {
@@ -185,6 +192,28 @@ class BackupRepository(
 
     companion object {
         const val CURRENT_BACKUP_VERSION = 1
+
+        /**
+         * Reads [input] but stops as soon as more than [maxBytes] have been read, so a huge
+         * file is rejected without being loaded into memory first.
+         */
+        internal fun readCapped(input: InputStream, maxBytes: Long): ByteArray {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(BUFFER_SIZE)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw BackupTooLargeException("Backup exceeds ${maxBytes / (1024 * 1024)} MB cap")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toByteArray()
+        }
+
+        private const val BUFFER_SIZE = 64 * 1024
         private const val MAX_BACKUP_BYTES = 10L * 1024L * 1024L
         private const val MAX_ROWS_PER_TABLE = 50_000
     }

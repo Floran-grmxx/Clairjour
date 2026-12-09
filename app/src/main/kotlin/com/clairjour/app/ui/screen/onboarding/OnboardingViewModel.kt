@@ -19,6 +19,9 @@ class OnboardingViewModel(
         viewModelScope.launch { settings.setLanguage(language) }
     }
 
+    /** Guards against a double tap creating the first addiction twice. */
+    private var finishing = false
+
     fun finish(
         language: AppLanguage,
         addictionType: AddictionType,
@@ -29,19 +32,27 @@ class OnboardingViewModel(
         unitLabel: String?,
         onDone: () -> Unit
     ) {
+        if (finishing) return
+        finishing = true
         viewModelScope.launch {
-            settings.setLanguage(language)
-            addictions.create(
-                name = addictionName.ifBlank { "?" },
-                type = addictionType,
-                startDate = startDate,
-                costPerDay = costPerDay,
-                unitPerDay = unitPerDay,
-                unitLabel = unitLabel,
-                isPrimary = true
-            )
-            settings.setOnboardingDone(true)
-            onDone()
+            try {
+                settings.setLanguage(language)
+                addictions.create(
+                    name = addictionName.ifBlank { "?" },
+                    type = addictionType,
+                    startDate = startDate,
+                    costPerDay = costPerDay,
+                    unitPerDay = unitPerDay,
+                    unitLabel = unitLabel,
+                    isPrimary = true
+                )
+                settings.setOnboardingDone(true)
+                onDone()
+            } catch (exception: Exception) {
+                // A failed write (disk full, database error) must not crash the app nor lock
+                // the button: the user stays on the last step and can tap again.
+                finishing = false
+            }
         }
     }
 

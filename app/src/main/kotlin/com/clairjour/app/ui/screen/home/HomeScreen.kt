@@ -4,9 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.clairjour.app.R
 import com.clairjour.app.data.AppContainer
@@ -77,6 +81,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
+import com.clairjour.app.domain.PersonalReasons
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import kotlinx.datetime.Instant
 
 @Composable
@@ -168,6 +175,12 @@ fun HomeScreen(
                     PledgeCard(done = state.pledgeDone, onPledge = { showPledgeDialog = true })
                     Spacer(Modifier.height(8.dp))
 
+                    val today = state.today ?: Clock.System.todayIn(TimeZone.currentSystemDefault())
+                    PersonalReasons.ofTheDay(current.personalReasons, today)?.let { reason ->
+                        ReasonCard(reason)
+                        Spacer(Modifier.height(8.dp))
+                    }
+
                     state.motivation?.let { motivation ->
                         MotivationCard(motivation.textFor(LocalConfiguration.current.locales[0].language))
                         Spacer(Modifier.height(8.dp))
@@ -196,24 +209,38 @@ fun HomeScreen(
             }
         }
 
-        // Milestone celebration overlay
-        val unseen = state.unseenMilestone
-        AnimatedVisibility(
-            visible = unseen != null,
-            enter = fadeIn() + scaleIn(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-            ),
-            exit = fadeOut() + scaleOut(),
-            modifier = Modifier.fillMaxSize()
+    }
+    }
+
+    // Milestone celebration overlay, in its own full-screen window: this screen is inset by the
+    // root Scaffold, so an in-place overlay left the status bar and the bottom bar undimmed.
+    state.unseenMilestone?.let { unseen ->
+        Dialog(
+            onDismissRequest = { vm.dismissMilestone(unseen.id) },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
-            if (unseen != null) {
+            // The overlay draws its own scrim: drop the platform dim so the screen is darkened once.
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect { dialogWindow?.setDimAmount(0f) }
+            val appearance = remember(unseen.id) {
+                MutableTransitionState(false).apply { targetState = true }
+            }
+            AnimatedVisibility(
+                visibleState = appearance,
+                enter = fadeIn() + scaleIn(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 MilestoneCelebrationOverlay(
                     milestoneDays = unseen.milestoneDays,
                     onDismiss = { vm.dismissMilestone(unseen.id) }
                 )
             }
         }
-    }
     }
 
     if (showPledgeDialog) {
@@ -470,6 +497,26 @@ private fun PledgeCard(done: Boolean, onPledge: () -> Unit) {
     }
 }
 
+/** One of the user's own "why" reasons (addiction edit screen), rotating daily. */
+@Composable
+private fun ReasonCard(reason: String) {
+    ClairjourCard(modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Text(
+                stringResource(R.string.home_reason_of_day),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = reason,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
 @Composable
 private fun MotivationCard(text: String) {
     ClairjourCard(modifier = Modifier.fillMaxWidth()) {
@@ -481,7 +528,7 @@ private fun MotivationCard(text: String) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "\" $text \"",
+                text = stringResource(R.string.home_quote_format, text),
                 style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
                 color = MaterialTheme.colorScheme.onSurface
             )

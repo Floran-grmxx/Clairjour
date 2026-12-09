@@ -1,7 +1,7 @@
 # Clairjour — SUIVI.md
 
 ## 🧭 Ligne directrice
-**État** (2026-11-07, **v1.2.1 publiée**, versionCode 6) : refonte v1.2 en ligne + allègement — écran « Respire » supprimé, numéros d'écoute dans Paramètres, grands titres des onglets retirés. Vérifiée sur le Redmi (ouverture 0,4 s, analyse du bouclier 5–100 ms, aucun crash). Prochaine priorité : **décider du sort de « Mes raisons »** (plus affiché nulle part) et contrôler à l'œil le repli de la carte Fiabilité.
+**État** (2026-12-08, v1.2.1 publiée, versionCode 6) : v1.2.2 prête en local, non publiée, avec les correctifs de l'audit 2026-12-08 **et de sa passe 2** (heure de rappel modifiée enfin prise en compte, rappels réalignés après changement d'heure, jalons et « prochain jalon » recalculés chaque minute selon les 24 h du compteur, raison du jour qui tourne à minuit, onboarding qui ne plante plus sur une erreur d'écriture). Build debug OK, 89 tests verts. Prochaine priorité : vérifier ces correctifs sur le Redmi (voir ⏳), puis publier v1.2.2 (versionCode 7, captures).
 
 ## ✅ Fait (v0.1 + v0.2)
 ### v0.1 initial
@@ -85,12 +85,31 @@ Principe : `AccessibilityService` qui lit l'écran d'Instagram (app officielle i
 - [x] **R8** (2026-11-07) Redmi : 1.2.0 debug installée par-dessus la 1.1 (données conservées), démarrage 402 ms, « evaluation took » 5–100 ms (dump diagnostic debug compris), bouclier toujours actif, aucun crash ; push + release v1.2.0
 - [x] **U1** (2026-11-07) Écran « Respire » supprimé (bouton de l'Accueil, route, `ui/screen/crisis/`) ; numéros d'écoute (3114, Drogues Info Service) déplacés en bas de Paramètres (`ui/components/HelplineRow.kt`) ; grands titres en haut de Journal / Stats / Paramètres retirés (la barre du bas les nomme déjà)
 - [x] **U2** (2026-11-07) Release v1.2.1 (versionCode 6) : APK signé 13,2 Mo, SHA-256 `804b7f94…4916a`
-- [ ] « Mes raisons » (fiche d'un domaine) n'est plus affiché nulle part depuis la suppression de « Respire » → décider : l'afficher ailleurs ou retirer le champ
+- [x] « Mes raisons » affichées sur l'accueil (2026-11-25) : carte « Ta raison » au-dessus de la pensée du jour, une raison par jour en rotation (`PersonalReasons.ofTheDay`, 4 tests), masquée s'il n'y a aucune raison. Installé (debug), **à vérifier à l'œil** (captures bloquées par l'app)
 - [ ] Contrôle visuel sur le Redmi : repli de la carte Fiabilité + pastille quand HyperOS coupe vraiment le bouclier (non fait : téléphone en cours d'utilisation)
 
 ## ⏳ Reste à faire
-- [ ] Voile de la célébration de jalon qui ne couvre pas le haut de l'écran (bande non assombrie sous la barre d'état)
-- [ ] Date « Sobre depuis » affichée en anglais (« Sep 20, 2026 ») dans l'écran Modifier un domaine en français
+- [x] **Audit 2026-12-08** (build debug OK, 89 tests verts) :
+  - [x] 🟠 Récepteur debug du bouclier : exporté mais réservé aux émetteurs ayant `android.permission.DUMP` (adb shell OK, autres apps refusées)
+  - [x] 🟡 Clé SQLCipher écrite avec `commit()` (synchrone, échec = exception) au lieu de `apply()`
+  - [x] 🟡 `fallbackToDestructiveMigration()` retiré (schéma v2 inchangé, migration 1→2 conservée)
+  - [x] 🟡 Export/import de sauvegarde sur `Dispatchers.IO` + lecture bornée à 10 Mo sans tout charger (`readCapped`, 2 tests)
+  - [x] 🟡 Réactiver un rappel redemande `POST_NOTIFICATIONS` (Android 13+)
+  - [x] 🟡 Accueil : date du jour réévaluée chaque minute (engagement possible après minuit, jalon de la nuit détecté)
+  - [x] ⚪ Double tap à l'enregistrement (domaine + onboarding) bloqué
+  - [x] ⚪ Jalons insérés en une seule transaction (`insertAllIgnoringExisting`), création/édition de domaine en transaction
+  - [x] ⚪ URI de sauvegarde conservée à la rotation (`rememberSaveable`)
+  - [x] ⚪ Widget rafraîchi dès que le domaine principal change
+  - [x] ⚪ Coût édité affiché « 10000000 » et non « 1.0E7 » (`Formatters.editableNumber`, 2 tests)
+- [x] **Audit 2026-12-08 — passe 2** (build debug OK, 89 tests verts ; aucune régression des correctifs de la passe 1) :
+  - [x] 🟡 Changer l'heure d'un rappel n'avait aucun effet une fois le rappel déjà déclenché : WorkManager garde la date du dernier passage avec `UPDATE` et ignore le nouveau délai → `CANCEL_AND_REENQUEUE` (`ReminderScheduler`)
+  - [x] ⚪ Rappels décalés d'une heure après chaque changement d'heure (période de 24 h réelles) → réalignés au démarrage, seulement s'ils sont déjà programmés (`ReminderScheduler.realignScheduled`)
+  - [x] ⚪ Correctif « minuit » de la passe 1 incomplet : la série compte des tranches de 24 h (depuis l'heure de départ), pas des jours calendaires, donc jalon et « prochain jalon dans N jours » restaient en retard jusqu'à minuit → recalcul chaque minute (`HomeViewModel.streakDaysFlow`)
+  - [x] ⚪ « Ta raison » du jour figée (`remember`) → suit la date de l'état (`HomeUiState.today`)
+  - [x] ⚪ Onboarding : une erreur d'écriture plantait l'app (pas de try/catch) et le verrou anti double tap restait bloqué → rattrapée, bouton réutilisable
+- [ ] Vérifier sur le Redmi les correctifs de l'audit : changement d'heure d'un rappel déjà déclenché (doit sonner à la nouvelle heure), jalon atteint en gardant l'app ouverte, `adb shell am broadcast -a com.clairjour.shield.DEBUG -e command dump` marche toujours, ouverture de l'app après mise à jour (base intacte), export/import fluide, rappel réactivé → demande de permission, widget mis à jour après une rechute
+- [x] (2026-11-24) Voile de la célébration de jalon qui ne couvrait pas le haut de l'écran → affiché dans une fenêtre `Dialog` plein écran (`decorFitsSystemWindows = false`, dim de la plateforme à 0) — à vérifier à l'œil sur le Redmi
+- [x] (2026-11-24) Date « Sobre depuis » affichée en anglais dans Modifier un domaine (et l'onboarding) → formatée avec la langue de l'app (`LocalConfiguration.current.locales[0]`)
 - [ ] Installer et tester APK sur téléphone (`adb install app-debug.apk`)
 - [ ] Vérifier sur device : chiffrement backup (export + réimport avec passphrase), swipe-to-delete journal, undo rechute, Crisis screen (dial 3114), suppression addiction
 - [ ] Regénérer keystore avec `storePassword ≠ keyPassword` avant publication + déplacer `.jks` hors dossier projet vers `~/.android/keystores/`
@@ -99,6 +118,9 @@ Principe : `AccessibilityService` qui lit l'écran d'Instagram (app officielle i
 - [ ] **v0.3 features possibles** : auto-backup WorkManager (nécessite décision sur stockage passphrase), Vico 2.0.0 stable dès sortie, remontée des raisons perso sur HomeScreen
 
 ## 📋 Notes / gotchas
+- **Dates en anglais alors que l'app est en français** : `DateTimeFormatter.ofLocalizedDate(...)` sans `.withLocale(...)` prend la langue de la JVM, pas celle choisie dans l'app → toujours passer `LocalConfiguration.current.locales[0]` (ou `Formatters.date`).
+- **Overlay plein écran depuis un onglet** : les écrans reçoivent le padding du Scaffold racine (barre d'état + barre du bas), donc un `Box(fillMaxSize)` ne couvre pas tout → passer par un `Dialog` avec `decorFitsSystemWindows = false` et `usePlatformDefaultWidth = false`.
+- **Build en ligne de commande** : la JVM par défaut est Java 8 → `export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"` avant `./gradlew`.
 - **Jalons et date modifiée** : toute écriture qui recule `startDate` doit passer par `AddictionRepository.update` (remplissage des jalons passés comme vus), sinon l'Accueil les insère non vus → cascade de célébrations.
 - **`SwipeToDismissBox` + carte translucide** : le `backgroundContent` se voit à travers la carte au repos → ne le dessiner que si `dismissState.dismissDirection == EndToStart`.
 - **`adb shell input text`** : bloque ou sort de l'app avec certains caractères (virgule, apostrophe) → texte ASCII simple, espaces en `%s`, et `timeout` autour de chaque commande adb.
@@ -141,3 +163,4 @@ Principe : `AccessibilityService` qui lit l'écran d'Instagram (app officielle i
 adb install "C:\users\flora\documents\dev\Application\Clair jour\app\build\outputs\apk\debug\app-debug.apk"
 ```
 - **`gh release create` coupé par le réseau** (2026-11-07, v1.2.1) : `lookup api.github.com: no such host` pendant l'envoi → release laissée en brouillon sans APK ni tag. Réparation : `gh release upload v<x> <apk> --clobber` puis `gh release edit v<x> --draft=false --target main`.
+- **Compteur vs jalons** (2026-11-25) : le compteur de l'accueil compte des périodes de 24 h, `Streak.daysSince` comptait des jours calendaires → 6 jours affichés mais jalon « 1 semaine » déjà atteint et barre à 0 %. `daysSince` compte maintenant des périodes de 24 h (widget, stats et jalons suivent).

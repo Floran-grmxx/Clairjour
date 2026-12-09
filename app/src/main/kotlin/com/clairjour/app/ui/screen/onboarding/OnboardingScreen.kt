@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -407,10 +408,11 @@ private fun AddictionStep(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    val formatted = remember(startDateMs) {
+                    val appLocale = LocalConfiguration.current.locales[0]
+                    val formatted = remember(startDateMs, appLocale) {
                         val date = java.time.Instant.ofEpochMilli(startDateMs)
                             .atZone(ZoneId.systemDefault()).toLocalDate()
-                        date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                        date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(appLocale))
                     }
                     Text(formatted, style = MaterialTheme.typography.bodyLarge)
                 }

@@ -39,6 +39,8 @@
     <string name="home_elapsed_hours_minutes">+ %1$d h %2$02d min</string>
     <string name="home_pledge_cta">Pledge for today</string>
     <string name="home_pledge_done">Pledge kept ✓</string>
+    <string name="home_quote_format">“%1$s”</string>
+    <string name="home_reason_of_day">Your reason</string>
     <string name="home_quote_of_day">Thought of the day</string>
     <string name="home_journal_write">Write today\'s entry</string>
     <string name="home_journal_edit">Edit today\'s entry</string>

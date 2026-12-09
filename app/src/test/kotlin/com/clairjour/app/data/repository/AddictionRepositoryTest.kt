@@ -36,14 +36,16 @@ class AddictionRepositoryTest {
     fun `moving the start date back marks past milestones as already seen`() = runTest {
         val dao: AddictionDao = mockk(relaxed = true)
         val milestoneDao: MilestoneDao = mockk(relaxed = true)
-        val inserted = mutableListOf<MilestoneReachedEntity>()
-        coEvery { milestoneDao.insert(capture(inserted)) } returns Unit
+        val inserted = mutableListOf<List<MilestoneReachedEntity>>()
+        coEvery { milestoneDao.insertAllIgnoringExisting(capture(inserted)) } returns Unit
 
         AddictionRepository(dao, milestoneDao).update(addiction(Clock.System.now() - 47.days))
 
         // 1, 3, 7, 14 and 30 days are behind: no celebration cascade on Home.
-        assertEquals(listOf(1, 3, 7, 14, 30), inserted.map { it.milestoneDays })
-        assertTrue(inserted.all { it.seenByUser })
+        // One single batch insert, so the milestones are written atomically.
+        assertEquals(1, inserted.size)
+        assertEquals(listOf(1, 3, 7, 14, 30), inserted.single().map { it.milestoneDays })
+        assertTrue(inserted.single().all { it.seenByUser })
         coVerify { dao.update(any()) }
     }
 }
